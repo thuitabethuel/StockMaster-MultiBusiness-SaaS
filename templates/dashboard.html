@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block title %}Business dashboard · StockMaster{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block content %}
+<div class="business-dashboard">
+  <section class="business-welcome">
+    <div><h2>Welcome, {{ current_user.business_name }}!</h2><p>Your business at a glance</p></div>
+    <a class="button primary dashboard-add" href="{{ url_for('add_product') }}">＋ Add product</a>
+  </section>
+
+  <section class="business-metrics" aria-label="Business performance">
+    <article class="business-metric metric-products"><span class="business-metric-icon" aria-hidden="true">▣</span><strong>{{ total_products }}</strong><span>Products</span></article>
+    <article class="business-metric metric-today"><span class="business-metric-icon" aria-hidden="true">🛒</span><strong>KSh {{ sales_today|money }}</strong><span>Sales Today</span></article>
+    <article class="business-metric metric-alerts"><span class="business-metric-icon" aria-hidden="true">◈</span><strong>{{ stock_alerts }}</strong><span>Stock Alerts</span></article>
+    <article class="business-metric metric-profit"><span class="business-metric-icon" aria-hidden="true">↗</span><strong>KSh {{ total_profit|money }}</strong><span>Total Profit</span></article>
+  </section>
+
+  <section class="business-recent panel">
+    <div class="business-recent-heading"><h2>Recent Sales</h2><a href="{{ url_for('sales_history') }}">View All →</a></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Date</th><th>Amount</th><th>Payment Method</th><th>Cashier</th></tr></thead>
+      <tbody>
+      {% for s in recent_sales %}
+        <tr><td>{{ loop.index }}</td><td>{{ s.sale_date[:10] if s.sale_date else '—' }}</td><td>KSh {{ s.total_revenue|money }}</td><td>{{ s.payment_method if s.payment_method and s.payment_method != 'Unknown' else 'Not recorded (older sale)' }}</td><td>{{ s.cashier_name or 'Unknown (older sale)' }}</td></tr>
+      {% else %}
+        <tr><td colspan="5" class="empty">No sales recorded yet. Your transactions will appear here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <div class="business-dashboard-links"><a href="{{ url_for('products') }}">Manage products</a><a href="{{ url_for('sales') }}">Record a sale</a><a href="{{ url_for('restock') }}">Restock inventory</a><a href="{{ url_for('reports') }}">View reports</a></div>
+</div>
+{% endblock %}

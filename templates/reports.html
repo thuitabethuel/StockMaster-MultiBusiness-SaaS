@@ -1,0 +1,35 @@
+{% extends 'base.html' %}{% block heading %}Reports{% endblock %}{% block content %}<section class="panel"><div class="panel-title"><div><h2>Sales report</h2><p>Choose a date range for your business.</p></div></div><form class="filter-form"><div class="field"><label>Start date</label><input type="date" name="start" value="{{ start_date }}"></div><div class="field"><label>End date</label><input type="date" name="end" value="{{ end_date }}"></div><button class="button primary">Apply filter</button></form></section>
+<div class="report-quick-tables">
+  <section class="panel report-quick-panel">
+    <div class="panel-title"><div><h2>Today's totals</h2><p>Sales recorded today</p></div></div>
+    <div class="table-wrap"><table class="report-compact-table">
+      <thead><tr><th>Metric</th><th>Today's total</th></tr></thead>
+      <tbody>
+        <tr><td>Total sales</td><td>KSh {{ today_summary.revenue|money }}</td></tr>
+        <tr><td>Total profit</td><td class="green-text">KSh {{ today_summary.profit|money }}</td></tr>
+        <tr><td>Units sold</td><td>{{ today_summary.units }}</td></tr>
+        <tr><td>Transactions</td><td>{{ today_summary.transactions }}</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+  <section class="panel report-quick-panel">
+    <div class="panel-title"><div><h2>Monthly totals</h2><p>Month-to-date totals</p></div></div>
+    <div class="table-wrap"><table class="report-compact-table">
+      <thead><tr><th>Metric</th><th>This month</th></tr></thead>
+      <tbody>
+        <tr><td>Total sales</td><td>KSh {{ monthly_summary.revenue|money }}</td></tr>
+        <tr><td>Total profit</td><td class="green-text">KSh {{ monthly_summary.profit|money }}</td></tr>
+        <tr><td>Units sold</td><td>{{ monthly_summary.units }}</td></tr>
+        <tr><td>Transactions</td><td>{{ monthly_summary.transactions }}</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</div>
+<section class="panel annual-report-panel">
+  <div class="panel-title"><div><h2>Annual summary</h2><p>Full-year performance and monthly breakdown.</p></div>
+    <form class="annual-year-filter" method="get" action="{{ url_for('reports') }}"><label for="annualYear">Report year</label><select id="annualYear" name="year">{% for y in year_options %}<option value="{{ y }}" {% if y==annual_year %}selected{% endif %}>{{ y }}</option>{% endfor %}</select><button class="button primary">View year</button></form>
+  </div>
+  <div class="stats annual-stats"><div class="stat"><span class="stat-label">ANNUAL REVENUE</span><strong>KSh {{ annual_summary.revenue|money }}</strong></div><div class="stat"><span class="stat-label">ANNUAL PROFIT</span><strong class="green-text">KSh {{ annual_summary.profit|money }}</strong></div><div class="stat"><span class="stat-label">UNITS SOLD</span><strong>{{ annual_summary.units }}</strong></div><div class="stat"><span class="stat-label">TRANSACTIONS</span><strong>{{ annual_summary.transactions }}</strong></div></div>
+  <div class="table-wrap"><table class="annual-month-table"><thead><tr><th>Month</th><th>Transactions</th><th>Units sold</th><th>Revenue</th><th>Profit</th></tr></thead><tbody>{% for m in annual_months %}<tr><td>{{ m.month }}</td><td>{{ m.transactions }}</td><td>{{ m.units }}</td><td>KSh {{ m.revenue|money }}</td><td class="green-text">KSh {{ m.profit|money }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<div class="stats"><div class="stat"><span class="stat-label">TRANSACTIONS</span><strong>{{ summary.transactions }}</strong></div><div class="stat"><span class="stat-label">REVENUE</span><strong>KSh {{ summary.revenue|money }}</strong></div><div class="stat"><span class="stat-label">COST</span><strong>KSh {{ summary.cost|money }}</strong></div><div class="stat"><span class="stat-label">PROFIT</span><strong>KSh {{ summary.profit|money }}</strong></div></div><section class="panel"><div class="panel-title"><h2>Top-selling products</h2></div><div class="table-wrap"><table><thead><tr><th>Product</th><th>Units sold</th><th>Revenue</th><th>Profit</th></tr></thead><tbody>{% for p in best_sellers %}<tr><td>{{ p.product_name }}</td><td>{{ p.units }}</td><td>KSh {{ p.revenue|money }}</td><td>KSh {{ p.profit|money }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No sales in this period.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}

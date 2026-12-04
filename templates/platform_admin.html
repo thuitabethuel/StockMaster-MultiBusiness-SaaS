@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}Super admin dashboard · StockMaster{% endblock %}
+{% block auth %}
+<div class="admin-shell">
+  <aside class="admin-sidebar">
+    <a class="admin-brand" href="{{ url_for('platform_admin') }}"><span class="admin-brand-mark">S</span><span><b>Stock<span>Master</span></b><small>Platform control</small></span></a>
+    <div class="admin-nav-label">WORKSPACE</div>
+    <a class="admin-nav active" href="{{ url_for('platform_admin') }}">▦ &nbsp; Dashboard</a>
+    <a class="admin-nav" href="#businesses">▣ &nbsp; Manage businesses</a>
+    <a class="admin-nav" href="#analytics">▥ &nbsp; Reports</a>
+    <a class="admin-nav" href="#settings">⚙ &nbsp; Settings</a>
+    <a class="admin-nav" href="{{ url_for('logout') }}">↪ &nbsp; Logout</a>
+    <div class="admin-sidebar-foot">● Super administrator</div>
+  </aside>
+  <main class="admin-main">
+    <header class="admin-topbar"><div><span class="eyebrow">PLATFORM OVERVIEW</span><h1>Super Admin Dashboard</h1></div><div class="admin-user"><span class="admin-avatar">♛</span><span><b>Super Admin</b><small>Platform administrator</small></span><a href="{{ url_for('logout') }}">Logout</a></div></header>
+    <div class="admin-content">
+      <section class="dash-welcome"><div><h2>Super Admin Dashboard</h2><p>Monitor businesses, revenue and platform activity.</p></div></section>
+      <section class="stats admin-stats admin-reference-stats">
+        <article class="stat metric-card metric-blue"><span class="metric-icon">▦</span><span class="stat-label">TOTAL BUSINESSES</span><strong>{{ metrics.businesses }}</strong></article>
+        <article class="stat metric-card metric-green"><span class="metric-icon">♛</span><span class="stat-label">ACTIVE SUBSCRIPTIONS</span><strong>{{ metrics.active }}</strong></article>
+        <article class="stat metric-card metric-purple"><span class="metric-icon">♙</span><span class="stat-label">MONTHLY REVENUE</span><strong>KSh {{ current_month_revenue|money }}</strong></article>
+        <article class="stat metric-card metric-orange"><span class="metric-icon">↗</span><span class="stat-label">TOTAL SALES</span><strong>KSh {{ sales_summary.revenue|money }}</strong></article>
+      </section>
+      <section class="admin-visuals" id="analytics">
+        <article class="panel admin-revenue-panel"><div class="panel-title"><div><h2>Revenue Trend</h2><p>Recorded sales revenue · last six months</p></div></div>
+          {% if monthly_sales %}
+          <div class="admin-trend-chart">
+            {% set max_revenue = monthly_sales|map(attribute='revenue')|max %}
+            {% for item in monthly_sales %}<div class="trend-column"><span class="trend-value">{{ '%.0f'|format(item.revenue) }}</span><div class="trend-track"><div class="trend-bar" style="height:{{ (item.revenue / max_revenue * 100) if max_revenue else 0 }}%"></div></div><span class="trend-label">{{ item.month[5:] }}</span></div>{% endfor %}
+          </div>
+          {% else %}<div class="chart-empty"><span>▥</span><strong>Revenue trend will appear here</strong><small>Recorded sales will populate this chart.</small></div>{% endif %}
+        </article>
+        <article class="panel admin-status-panel"><div class="panel-title"><div><h2>Subscription Status</h2><p>Business account status overview</p></div></div>
+          {% set total_status = metrics.active + metrics.suspended %}
+          {% set active_pct = (metrics.active / total_status * 100) if total_status else 0 %}
+          <div class="status-chart-layout"><div class="status-donut" style="background:conic-gradient(#1680e8 0 {{ active_pct }}%,#ff9b37 {{ active_pct }}% 100%)"><div></div></div>
+          <div class="status-legend"><div><i class="legend-blue"></i><span>Active</span><b>{{ metrics.active }}</b></div><div><i class="legend-orange"></i><span>Suspended</span><b>{{ metrics.suspended }}</b></div></div></div>
+        </article>
+      </section>
+      <section class="admin-extra-stats">
+        <div class="admin-mini-stat"><span>Registered users</span><strong>{{ users_count }}</strong></div><div class="admin-mini-stat"><span>Total products</span><strong>{{ products_count }}</strong></div><div class="admin-mini-stat"><span>Sales transactions</span><strong>{{ sales_summary.transactions }}</strong></div><div class="admin-mini-stat"><span>Total recorded profit</span><strong>KSh {{ sales_summary.profit|money }}</strong></div>
+      </section>
+      <section class="panel sales-panel" id="businesses"><div class="panel-title"><div><h2>Manage Businesses</h2><p>Manage business access across the platform</p></div><span class="panel-tag">{{ metrics.businesses }} BUSINESSES</span></div><div class="table-wrap"><table><thead><tr><th>Business</th><th>Email</th><th>Plan</th><th>Users</th><th>Products</th><th>Status</th><th>Action</th></tr></thead><tbody>{% for b in businesses %}<tr><td><strong>{{ b.name }}</strong></td><td>{{ b.email }}</td><td>{{ b.plan }}</td><td>{{ b.users }}</td><td>{{ b.products }}</td><td><span class="status-pill {{ 'status-active' if b.status=='active' else 'status-suspended' }}">{{ b.status|title }}</span></td><td><form method="post" action="{{ url_for('toggle_business',bid=b.id) }}"><button class="button {{ 'secondary' if b.status=='active' else 'primary' }}">{{ 'Suspend' if b.status=='active' else 'Activate' }}</button></form></td></tr>{% else %}<tr><td colspan="7" class="empty">No businesses registered yet.</td></tr>{% endfor %}</tbody></table></div></section>
+      <footer class="admin-footer">StockMaster · Multi-business inventory platform</footer>
+    </div>
+  </main>
+</div>
+{% endblock %}

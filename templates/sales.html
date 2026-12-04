@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% block heading %}Record sale{% endblock %}{% block content %}
+<div class="offline-hint"><strong>Offline-ready POS</strong><span>Open Record Sale while online to save the latest product list on this device. Pending offline sales sync when internet returns.</span><span id="offlinePendingCount" class="pos-cart-badge">0</span></div>
+<section class="pos-layout">
+  <div class="panel pos-products-panel">
+    <div class="panel-title"><div><h2>Products</h2><p>Search and select products to add them to this sale.</p></div><span class="pos-count">{{ products|length }} products</span></div>
+    <div class="pos-search"><span>⌕</span><input type="search" id="posProductSearch" placeholder="Search products..." autocomplete="off" aria-label="Search products"></div>
+    <div class="pos-product-grid" id="posProductGrid">
+      {% for p in products %}
+      <button type="button" class="pos-product-card" data-id="{{ p.id }}" data-name="{{ p.name|e }}" data-price="{{ p.selling_price }}" data-cost="{{ p.buying_price }}" data-stock="{{ p.quantity }}" {% if p.quantity < 1 %}disabled{% endif %}>
+        <span class="pos-product-icon">{{ p.name[:1]|upper }}</span><strong>{{ p.name }}</strong><span class="pos-product-price">KSh {{ p.selling_price|money }}</span><small>{% if p.quantity > 0 %}{{ p.quantity }} in stock{% else %}Out of stock{% endif %}</small>
+      </button>
+      {% else %}<div class="pos-empty">No products yet. Add products to your inventory first.</div>{% endfor %}
+    </div>
+    <p class="pos-no-results" id="posNoResults" hidden>No matching products found.</p>
+  </div>
+  <form method="post" class="panel pos-cart-panel" id="posSaleForm">
+    <div class="panel-title"><div><h2>Current sale</h2><p>Items added to this transaction</p></div><span class="pos-cart-badge" id="posCartCount">0 items</span></div>
+    <div class="pos-cart-items" id="posCartItems"><div class="pos-cart-empty">Select products to start a sale.</div></div>
+    <div class="pos-total-line"><span>Total</span><strong id="posGrandTotal">KSh 0.00</strong></div>
+    <input type="hidden" name="cart_items" id="posCartData" value="[]">
+    <div class="field pos-payment-field"><label>Payment method</label><div class="payment-method-options" role="group" aria-label="Choose payment method">
+      <label class="payment-choice cash-choice"><input type="radio" name="payment_method" value="Cash" required><span class="payment-choice-icon">💵</span><span><strong>Cash</strong><small>Cash payment</small></span></label>
+      <label class="payment-choice mpesa-choice"><input type="radio" name="payment_method" value="M-Pesa" required><span class="payment-choice-icon">📱</span><span><strong>M-Pesa</strong><small>M-Pesa payment</small></span></label>
+    </div></div>
+    <div class="pos-actions"><button type="button" class="button secondary" id="posClearCart">Clear</button><button type="submit" class="button primary" id="posCompleteSale" disabled>Complete sale</button></div>
+  </form>
+</section>
+{% endblock %}
