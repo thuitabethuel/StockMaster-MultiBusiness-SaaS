@@ -1,21 +1,91 @@
-import os, sqlite3, json, uuid
+import os, sqlite3, json, uuid, re
 from pathlib import Path
 from functools import wraps
 from datetime import date, timedelta
 from flask import Flask, render_template, request, redirect, url_for, flash, session, g, jsonify, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 
+try:
+    import psycopg2
+    from psycopg2.extras import DictCursor
+except ImportError:
+    psycopg2 = None
+    DictCursor = None
+
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'development-key-change-before-deployment')
 DB = Path(__file__).with_name('database.db')
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+IS_POSTGRES = bool(DATABASE_URL)
+
+
+class PostgresCursor:
+    def __init__(self, cursor, lastrowid=None):
+        self._cursor = cursor
+        self.lastrowid = lastrowid
+
+    def fetchone(self): return self._cursor.fetchone()
+    def fetchall(self): return self._cursor.fetchall()
+    def __iter__(self): return iter(self._cursor)
+    def __getattr__(self, name): return getattr(self._cursor, name)
+
+
+class PostgresConnection:
+    """Small compatibility layer so existing parameterized queries keep working."""
+    def __init__(self, raw):
+        self.raw = raw
+        self.last_id = None
+
+    def execute(self, sql, params=()):
+        statement = sql.strip()
+        if re.match(r'(?is)^BEGIN\s+IMMEDIATE$', statement):
+            statement = 'BEGIN'
+        if re.match(r'(?is)^SELECT\s+last_insert_rowid\(\)', statement):
+            cur = self.raw.cursor(cursor_factory=DictCursor)
+            cur.execute('SELECT %s AS last_insert_rowid', (self.last_id,))
+            return PostgresCursor(cur)
+
+        # Translate SQLite date helpers used by the dashboard and reports.
+        statement = statement.replace("date('now','localtime')", 'CURRENT_DATE')
+        statement = statement.replace("date('now','-5 months')", "(CURRENT_DATE - INTERVAL '5 months')::date")
+        statement = statement.replace("strftime('%Y-%m','now','localtime')", "TO_CHAR(CURRENT_TIMESTAMP, 'YYYY-MM')")
+        statement = statement.replace("strftime('%Y-%m',sale_date)", "TO_CHAR(sale_date, 'YYYY-MM')")
+        statement = statement.replace("strftime('%m',sale_date)", "EXTRACT(MONTH FROM sale_date)::integer")
+        statement = re.sub(r'\bdate\((sale_date)\)', r'CAST(\1 AS DATE)', statement, flags=re.I)
+        statement = statement.replace('?', '%s')
+
+        is_insert = bool(re.match(r'(?is)^INSERT\s+INTO\s+', statement))
+        if is_insert and 'RETURNING' not in statement.upper():
+            statement = statement.rstrip().rstrip(';') + ' RETURNING id'
+        cur = self.raw.cursor(cursor_factory=DictCursor)
+        cur.execute(statement, params)
+        inserted_id = None
+        if is_insert:
+            row = cur.fetchone()
+            if row:
+                inserted_id = row[0]
+                self.last_id = inserted_id
+        return PostgresCursor(cur, inserted_id)
+
+    def commit(self): self.raw.commit()
+    def rollback(self): self.raw.rollback()
+    def close(self): self.raw.close()
 
 
 def db():
     if 'db' not in g:
-        g.db = sqlite3.connect(DB)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute('PRAGMA foreign_keys=ON')
+        if IS_POSTGRES:
+            if psycopg2 is None:
+                raise RuntimeError('PostgreSQL support is missing. Install requirements.txt.')
+            url = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
+            raw = psycopg2.connect(url, cursor_factory=DictCursor, sslmode='require')
+            g.db = PostgresConnection(raw)
+        else:
+            g.db = sqlite3.connect(DB)
+            g.db.row_factory = sqlite3.Row
+            g.db.execute('PRAGMA foreign_keys=ON')
     return g.db
+
 
 @app.teardown_appcontext
 def close_db(error=None):
@@ -24,60 +94,82 @@ def close_db(error=None):
 
 
 def init_db():
-    with sqlite3.connect(DB) as c:
-        c.execute('PRAGMA foreign_keys=ON')
-        c.executescript('''
-        CREATE TABLE IF NOT EXISTS businesses (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-          phone TEXT, location TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          plan TEXT NOT NULL DEFAULT 'Free', status TEXT NOT NULL DEFAULT 'active'
-        );
-        CREATE TABLE IF NOT EXISTS users (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL,
-          full_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
-          role TEXT NOT NULL DEFAULT 'owner', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS products (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL,
-          name TEXT NOT NULL, category TEXT, buying_price REAL NOT NULL, selling_price REAL NOT NULL,
-          quantity INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS stock_movements (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
-          quantity INTEGER NOT NULL, unit_cost REAL NOT NULL, total_cost REAL NOT NULL,
-          movement_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE,
-          FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS sales (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
-          product_name TEXT NOT NULL, quantity INTEGER NOT NULL, buying_price REAL NOT NULL,
-          selling_price REAL NOT NULL, total_revenue REAL NOT NULL, total_cost REAL NOT NULL,
-          profit REAL NOT NULL, sale_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, cashier_user_id INTEGER, payment_method TEXT NOT NULL DEFAULT 'Unknown',
-          FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE,
-          FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE RESTRICT
-        );
-        CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id);
-        CREATE INDEX IF NOT EXISTS idx_sales_business ON sales(business_id);
-        CREATE TABLE IF NOT EXISTS offline_sale_sync (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, client_sale_id TEXT NOT NULL,
-          transaction_ref TEXT NOT NULL, first_sale_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE(business_id, client_sale_id),
-          FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
-        );
-        ''')
-        # Upgrade existing databases without deleting any sales.
-        sales_columns = {row[1] for row in c.execute('PRAGMA table_info(sales)').fetchall()}
-        if 'cashier_user_id' not in sales_columns:
-            c.execute('ALTER TABLE sales ADD COLUMN cashier_user_id INTEGER')
-        if 'payment_method' not in sales_columns:
-            c.execute("ALTER TABLE sales ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'Unknown'")
-        if 'transaction_ref' not in sales_columns:
-            c.execute('ALTER TABLE sales ADD COLUMN transaction_ref TEXT')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_sales_transaction ON sales(business_id, transaction_ref)')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_sales_cashier ON sales(cashier_user_id)')
+    schema = '''
+    CREATE TABLE IF NOT EXISTS businesses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+      phone TEXT, location TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      plan TEXT NOT NULL DEFAULT 'Free', status TEXT NOT NULL DEFAULT 'active'
+    );
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL,
+      full_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'owner', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL,
+      name TEXT NOT NULL, category TEXT, buying_price REAL NOT NULL, selling_price REAL NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS stock_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+      quantity INTEGER NOT NULL, unit_cost REAL NOT NULL, total_cost REAL NOT NULL,
+      movement_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE,
+      FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS sales (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+      product_name TEXT NOT NULL, quantity INTEGER NOT NULL, buying_price REAL NOT NULL,
+      selling_price REAL NOT NULL, total_revenue REAL NOT NULL, total_cost REAL NOT NULL,
+      profit REAL NOT NULL, sale_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, cashier_user_id INTEGER,
+      payment_method TEXT NOT NULL DEFAULT 'Unknown',
+      FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE,
+      FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id);
+    CREATE INDEX IF NOT EXISTS idx_sales_business ON sales(business_id);
+    CREATE TABLE IF NOT EXISTS offline_sale_sync (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, business_id INTEGER NOT NULL, client_sale_id TEXT NOT NULL,
+      transaction_ref TEXT NOT NULL, first_sale_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(business_id, client_sale_id),
+      FOREIGN KEY(business_id) REFERENCES businesses(id) ON DELETE CASCADE
+    );
+    '''
+    if IS_POSTGRES:
+        url = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
+        raw = psycopg2.connect(url, sslmode='require')
+        try:
+            cur = raw.cursor()
+            pg_schema = schema.replace('INTEGER PRIMARY KEY AUTOINCREMENT', 'SERIAL PRIMARY KEY').replace(' REAL ', ' DOUBLE PRECISION ')
+            for statement in pg_schema.split(';'):
+                if statement.strip(): cur.execute(statement)
+            cur.execute("ALTER TABLE sales ADD COLUMN IF NOT EXISTS cashier_user_id INTEGER")
+            cur.execute("ALTER TABLE sales ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'Unknown'")
+            cur.execute("ALTER TABLE sales ADD COLUMN IF NOT EXISTS transaction_ref TEXT")
+            cur.execute('CREATE INDEX IF NOT EXISTS idx_sales_transaction ON sales(business_id, transaction_ref)')
+            cur.execute('CREATE INDEX IF NOT EXISTS idx_sales_cashier ON sales(cashier_user_id)')
+            raw.commit()
+        except Exception:
+            raw.rollback()
+            raise
+        finally:
+            raw.close()
+    else:
+        with sqlite3.connect(DB) as c:
+            c.execute('PRAGMA foreign_keys=ON')
+            c.executescript(schema)
+            sales_columns = {row[1] for row in c.execute('PRAGMA table_info(sales)').fetchall()}
+            if 'cashier_user_id' not in sales_columns:
+                c.execute('ALTER TABLE sales ADD COLUMN cashier_user_id INTEGER')
+            if 'payment_method' not in sales_columns:
+                c.execute("ALTER TABLE sales ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'Unknown'")
+            if 'transaction_ref' not in sales_columns:
+                c.execute('ALTER TABLE sales ADD COLUMN transaction_ref TEXT')
+            c.execute('CREATE INDEX IF NOT EXISTS idx_sales_transaction ON sales(business_id, transaction_ref)')
+            c.execute('CREATE INDEX IF NOT EXISTS idx_sales_cashier ON sales(cashier_user_id)')
+
 
 @app.template_filter('money')
 def money(value): return f'{(value or 0):,.2f}'
@@ -141,7 +233,7 @@ def register():
                     (bid,name,email,generate_password_hash(password),'owner'))
                 c.commit(); session.clear(); session['user_id'] = c.execute('SELECT id FROM users WHERE email=?',(email,)).fetchone()['id']
                 flash('Your business account is ready. Welcome to StockMaster!', 'success'); return redirect(url_for('dashboard'))
-            except sqlite3.IntegrityError:
+            except (sqlite3.IntegrityError, psycopg2.IntegrityError if psycopg2 else sqlite3.IntegrityError):
                 db().rollback(); flash('That email address is already registered.', 'error')
     return render_template('register.html')
 
@@ -352,7 +444,7 @@ def sync_offline_sale():
             c.execute('UPDATE products SET quantity=quantity-? WHERE id=? AND business_id=?',(qty,product['id'],bid))
         c.execute('INSERT INTO offline_sale_sync(business_id,client_sale_id,transaction_ref,first_sale_id) VALUES(?,?,?,?)',(bid,client_sale_id,transaction_ref,first_sale_id))
         c.commit()
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, psycopg2.IntegrityError if psycopg2 else sqlite3.IntegrityError):
         c.rollback()
         existing=c.execute('SELECT transaction_ref,first_sale_id FROM offline_sale_sync WHERE business_id=? AND client_sale_id=?',(bid,client_sale_id)).fetchone()
         if existing: return jsonify({'ok':True,'duplicate':True,'transaction_ref':existing['transaction_ref'],'first_sale_id':existing['first_sale_id']}),200
@@ -437,7 +529,7 @@ def add_staff():
     if not name or not email or len(password)<8: flash('Enter staff name, email and a password of at least 8 characters.','error')
     else:
         try: db().execute('INSERT INTO users(business_id,full_name,email,password_hash,role) VALUES(?,?,?,?,?)',(tenant_id(),name,email,generate_password_hash(password),'staff')); db().commit(); flash('Staff account created.','success')
-        except sqlite3.IntegrityError: db().rollback(); flash('That email is already in use.','error')
+        except (sqlite3.IntegrityError, psycopg2.IntegrityError if psycopg2 else sqlite3.IntegrityError): db().rollback(); flash('That email is already in use.','error')
     return redirect(url_for('settings'))
 
 @app.route('/platform-admin',methods=['GET','POST'])
@@ -468,6 +560,10 @@ def toggle_business(bid):
     c=db(); b=c.execute('SELECT status FROM businesses WHERE id=?',(bid,)).fetchone()
     if b: c.execute('UPDATE businesses SET status=? WHERE id=?',('suspended' if b['status']=='active' else 'active',bid)); c.commit()
     return redirect(url_for('platform_admin'))
+
+with app.app_context():
+    init_db()
+
 
 if __name__ == '__main__':
     from waitress import serve
