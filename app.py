@@ -284,7 +284,7 @@ def dashboard():
     recent=c.execute('''SELECT s.*,u.full_name AS cashier_name FROM sales s
         LEFT JOIN users u ON u.id=s.cashier_user_id AND u.business_id=s.business_id
         WHERE s.business_id=? ORDER BY s.id DESC LIMIT 8''',(bid,)).fetchall()
-    monthly=c.execute('''SELECT strftime('%Y-%m',sale_date) month, COALESCE(SUM(total_revenue),0) revenue
+    monthly=c.execute('''SELECT strftime('%Y-%m',sale_date) AS "month", COALESCE(SUM(total_revenue),0) revenue
         FROM sales WHERE business_id=? AND date(sale_date)>=date('now','-5 months')
         GROUP BY strftime('%Y-%m',sale_date) ORDER BY month''',(bid,)).fetchall()
     return render_template('dashboard.html',total_products=total_products,stock_value=stock_value,low_stock=low_stock,out_of_stock=out_of_stock,total_sales=totals['revenue'],sales_today=today_totals['revenue'],stock_alerts=stock_alerts,total_profit=totals['profit'],total_items_sold=totals['units'],recent_sales=recent,monthly_sales=monthly)
@@ -505,7 +505,7 @@ def reports():
     best=c.execute('''SELECT product_name,SUM(quantity) units,SUM(total_revenue) revenue,SUM(profit) profit FROM sales WHERE business_id=? AND date(sale_date) BETWEEN ? AND ? GROUP BY product_name ORDER BY units DESC LIMIT 5''',(bid,start,end)).fetchall()
     year_start=f'{annual_year}-01-01'; year_end=f'{annual_year}-12-31'
     annual_summary=c.execute('''SELECT COUNT(*) transactions,COALESCE(SUM(quantity),0) units,COALESCE(SUM(total_revenue),0) revenue,COALESCE(SUM(total_cost),0) cost,COALESCE(SUM(profit),0) profit FROM sales WHERE business_id=? AND date(sale_date) BETWEEN ? AND ?''',(bid,year_start,year_end)).fetchone()
-    annual_month_rows=c.execute('''SELECT CAST(strftime('%m',sale_date) AS INTEGER) month,COUNT(*) transactions,COALESCE(SUM(quantity),0) units,COALESCE(SUM(total_revenue),0) revenue,COALESCE(SUM(profit),0) profit FROM sales WHERE business_id=? AND date(sale_date) BETWEEN ? AND ? GROUP BY strftime('%m',sale_date) ORDER BY month''',(bid,year_start,year_end)).fetchall()
+    annual_month_rows=c.execute('''SELECT CAST(strftime('%m',sale_date) AS INTEGER) AS "month",COUNT(*) transactions,COALESCE(SUM(quantity),0) units,COALESCE(SUM(total_revenue),0) revenue,COALESCE(SUM(profit),0) profit FROM sales WHERE business_id=? AND date(sale_date) BETWEEN ? AND ? GROUP BY strftime('%m',sale_date) ORDER BY month''',(bid,year_start,year_end)).fetchall()
     month_lookup={r['month']:r for r in annual_month_rows}
     annual_months=[{'month':date(2000,m,1).strftime('%B'),'transactions':month_lookup[m]['transactions'] if m in month_lookup else 0,'units':month_lookup[m]['units'] if m in month_lookup else 0,'revenue':month_lookup[m]['revenue'] if m in month_lookup else 0,'profit':month_lookup[m]['profit'] if m in month_lookup else 0} for m in range(1,13)]
     return render_template('reports.html',summary=summary,today_summary=today_summary,monthly_summary=monthly_summary,sales=rows,best_sellers=best,start_date=start,end_date=end,annual_summary=annual_summary,annual_months=annual_months,annual_year=annual_year,year_options=range(today.year-5,today.year+2))
@@ -550,7 +550,7 @@ def platform_admin():
     products_count=c.execute('SELECT COUNT(*) FROM products').fetchone()[0]
     sales_summary=c.execute('SELECT COALESCE(SUM(total_revenue),0) revenue,COALESCE(SUM(profit),0) profit,COUNT(*) transactions FROM sales').fetchone()
     current_month_revenue=c.execute("SELECT COALESCE(SUM(total_revenue),0) FROM sales WHERE strftime('%Y-%m',sale_date)=strftime('%Y-%m','now','localtime')").fetchone()[0]
-    monthly_sales=c.execute('''SELECT strftime('%Y-%m',sale_date) month,COALESCE(SUM(total_revenue),0) revenue FROM sales
+    monthly_sales=c.execute('''SELECT strftime('%Y-%m',sale_date) AS "month",COALESCE(SUM(total_revenue),0) revenue FROM sales
         WHERE date(sale_date)>=date('now','-5 months') GROUP BY strftime('%Y-%m',sale_date) ORDER BY month''').fetchall()
     return render_template('platform_admin.html',businesses=businesses,metrics=metrics,users_count=users_count,products_count=products_count,sales_summary=sales_summary,current_month_revenue=current_month_revenue,monthly_sales=monthly_sales)
 
