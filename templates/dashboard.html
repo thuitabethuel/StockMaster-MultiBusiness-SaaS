@@ -21,7 +21,7 @@
       <thead><tr><th>#</th><th>Date</th><th>Amount</th><th>Payment Method</th><th>Cashier</th></tr></thead>
       <tbody>
       {% for s in recent_sales %}
-        <tr><td>{{ loop.index }}</td><td>{{ s.sale_date[:10] if s.sale_date else '—' }}</td><td>KSh {{ s.total_revenue|money }}</td><td>{{ s.payment_method if s.payment_method and s.payment_method != 'Unknown' else 'Not recorded (older sale)' }}</td><td>{{ s.cashier_name or 'Unknown (older sale)' }}</td></tr>
+        <tr><td>{{ loop.index }}</td><td>{{ s.sale_date.strftime('%Y-%m-%d') if s.sale_date and s.sale_date is not string else (s.sale_date[:10] if s.sale_date else '—') }}</td><td>KSh {{ s.total_revenue|money }}</td><td>{{ s.payment_method if s.payment_method and s.payment_method != 'Unknown' else 'Not recorded (older sale)' }}</td><td>{{ s.cashier_name or 'Unknown (older sale)' }}</td></tr>
       {% else %}
         <tr><td colspan="5" class="empty">No sales recorded yet. Your transactions will appear here.</td></tr>
       {% endfor %}
